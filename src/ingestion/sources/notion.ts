@@ -4,6 +4,8 @@ import {
   BlockObjectResponse,
 } from '@notionhq/client/build/src/api-endpoints'
 import { RawDocument } from '@/types'
+import { isSecurityEnabled, loadSecurityHarness } from '@/security/harness-loader'
+import { sanitizeText } from '@/security/sanitizer'
 
 const notion = new Client({ auth: process.env.NOTION_API_KEY })
 
@@ -110,6 +112,8 @@ export async function fetchNotionDocuments(
   since?: string   // ISO string — only fetch pages edited after this date
 ): Promise<RawDocument[]> {
   console.log('📄 Fetching Notion pages...')
+  const harness = loadSecurityHarness()
+  const l1Active = isSecurityEnabled(harness) && harness.l1.enabled
   const pages = await fetchAllPages()
 
   const documents: RawDocument[] = []
@@ -136,7 +140,10 @@ export async function fetchNotionDocuments(
       page.created_by?.id ?? undefined
 
     try {
-      const content = await fetchBlocks(page.id)
+      const rawContent = await fetchBlocks(page.id)
+      const content = l1Active
+        ? sanitizeText(rawContent, harness.l1).cleaned
+        : rawContent
 
       // Skip empty pages
       if (content.trim().length < 50) continue

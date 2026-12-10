@@ -1,5 +1,7 @@
 import { WebClient } from '@slack/web-api'
 import { RawDocument } from '@/types'
+import { isSecurityEnabled, loadSecurityHarness } from '@/security/harness-loader'
+import { sanitizeText } from '@/security/sanitizer'
 
 const slack = new WebClient(process.env.SLACK_BOT_TOKEN)
 
@@ -120,9 +122,16 @@ export async function fetchSlackDocuments(
     .filter(Boolean)
 
   const allDocuments: RawDocument[] = []
+  const harness = loadSecurityHarness()
+  const l1Active = isSecurityEnabled(harness) && harness.l1.enabled
 
   for (const channelId of channelIds) {
     const docs = await fetchChannel(channelId, since)
+    if (l1Active) {
+      for (const doc of docs) {
+        doc.content = sanitizeText(doc.content, harness.l1).cleaned
+      }
+    }
     allDocuments.push(...docs)
   }
 
