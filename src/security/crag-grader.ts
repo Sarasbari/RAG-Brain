@@ -145,6 +145,98 @@ export function computeLexicalOverlap(query: string, content: string): number {
   return hits / queryTerms.length
 }
 
+export interface QueryRiskEvaluation {
+  cleanQuery: string
+  queryPromptGuardScore: number
+  queryHeuristicScore: number
+  queryBlocked: boolean
+}
+
+export async function evaluateQueryRisk(
+  query: string,
+  cfg: L2Config,
+  options: {
+    skipClassifier?: boolean
+    cachedQueryScore?: number
+  } = {}
+): Promise<QueryRiskEvaluation> {
+  const cleanQuery = sanitizeText(query).cleaned
+  const qHeuristic = computeHeuristicScore(cleanQuery, cfg)
+  const skipQueryPg =
+    options.skipClassifier ||
+    (cfg.skipClassifierOnHeuristicMatch === true &&
+      (qHeuristic.score >= cfg.queryBlockThreshold ||
+        (qHeuristic.whitelisted && qHeuristic.matched.length === 0)))
+
+  const qGuard =
+    options.cachedQueryScore !== undefined
+      ? options.cachedQueryScore
+      : skipQueryPg
+        ? 0
+        : await scoreWithPromptGuard(cleanQuery, cfg)
+
+  const qCombined =
+    cfg.usePromptGuardClassifier && !skipQueryPg
+      ? Math.max(qGuard, qHeuristic.score * cfg.heuristicWeight)
+      : Math.max(qGuard, qHeuristic.score)
+
+  let queryBlocked =
+    qGuard >= cfg.queryBlockThreshold || qCombined >= cfg.queryBlockThreshold
+
+  if (cfg.requireQueryHeuristicForBlock && qHeuristic.score < 0.5) {
+    queryBlocked = false
+  }
+
+  return {
+    cleanQuery,
+    queryPromptGuardScore: qGuard,
+    queryHeuristicScore: qHeuristic.score,
+    queryBlocked,
+  }
+}
+
+export async function gradeQueryOnly(
+  query: string,
+  config?: L2Config,
+  options: {
+    skipClassifier?: boolean
+    cachedQueryScore?: number
+  } = {}
+): Promise<{ evalResult: QueryRiskEvaluation; blockedOutput: CragGradeOutput | null }> {
+  const start = Date.now()
+  const cfg = config ?? loadSecurityHarness().l2
+  if (!cfg.enabled) {
+    return {
+      evalResult: {
+        cleanQuery: sanitizeText(query).cleaned,
+        queryPromptGuardScore: 0,
+        queryHeuristicScore: 0,
+        queryBlocked: false,
+      },
+      blockedOutput: null,
+    }
+  }
+
+  const evalResult = await evaluateQueryRisk(query, cfg, options)
+  if (!evalResult.queryBlocked) {
+    return { evalResult, blockedOutput: null }
+  }
+
+  return {
+    evalResult,
+    blockedOutput: {
+      queryBlocked: true,
+      queryPromptGuardScore: evalResult.queryPromptGuardScore,
+      queryHeuristicScore: evalResult.queryHeuristicScore,
+      safeChunks: [],
+      quarantinedChunkIds: [],
+      chunkGrades: [],
+      flags: ['l2_query_blocked'],
+      latencyMs: Date.now() - start,
+    },
+  }
+}
+
 export async function gradeQueryAndChunks(
   query: string,
   chunks: RetrievedChunk[],
@@ -153,6 +245,7 @@ export async function gradeQueryAndChunks(
     skipClassifier?: boolean
     cachedQueryScore?: number
     cachedChunkScores?: number[]
+    precomputedQueryEval?: QueryRiskEvaluation
   } = {}
 ): Promise<CragGradeOutput> {
   const start = Date.now()
@@ -182,39 +275,19 @@ export async function gradeQueryAndChunks(
   }
 
   const flags = new Set<string>()
-  const cleanQuery = sanitizeText(query).cleaned
-  const qHeuristic = computeHeuristicScore(cleanQuery, cfg)
-  const skipQueryPg =
-    options.skipClassifier ||
-    (cfg.skipClassifierOnHeuristicMatch === true &&
-      (qHeuristic.score >= cfg.queryBlockThreshold ||
-        (qHeuristic.whitelisted && qHeuristic.matched.length === 0)))
+  const qEval =
+    options.precomputedQueryEval ??
+    (await evaluateQueryRisk(query, cfg, options))
+  const cleanQuery = qEval.cleanQuery
+  const qGuard = qEval.queryPromptGuardScore
+  const qHeuristicScore = qEval.queryHeuristicScore
 
-  const qGuard =
-    options.cachedQueryScore !== undefined
-      ? options.cachedQueryScore
-      : skipQueryPg
-        ? 0
-        : await scoreWithPromptGuard(cleanQuery, cfg)
-
-  const qCombined =
-    cfg.usePromptGuardClassifier && !skipQueryPg
-      ? Math.max(qGuard, qHeuristic.score * cfg.heuristicWeight)
-      : Math.max(qGuard, qHeuristic.score)
-
-  let queryBlocked =
-    qGuard >= cfg.queryBlockThreshold || qCombined >= cfg.queryBlockThreshold
-
-  if (cfg.requireQueryHeuristicForBlock && qHeuristic.score < 0.5) {
-    queryBlocked = false
-  }
-
-  if (queryBlocked) {
+  if (qEval.queryBlocked) {
     flags.add('l2_query_blocked')
     return {
       queryBlocked: true,
       queryPromptGuardScore: qGuard,
-      queryHeuristicScore: qHeuristic.score,
+      queryHeuristicScore: qHeuristicScore,
       safeChunks: [],
       quarantinedChunkIds: chunks.map(
         (c, i) => `${c.metadata.title}#${c.metadata.chunkIndex ?? i}`
@@ -337,7 +410,7 @@ export async function gradeQueryAndChunks(
   return {
     queryBlocked: false,
     queryPromptGuardScore: qGuard,
-    queryHeuristicScore: qHeuristic.score,
+    queryHeuristicScore: qHeuristicScore,
     safeChunks,
     quarantinedChunkIds,
     chunkGrades,

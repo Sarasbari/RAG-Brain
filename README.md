@@ -121,7 +121,7 @@ This repo fixes all of it.
 - **Query analytics** — every query logged with response time, chunks retrieved, and source breakdown
 
 ### Production
-- **Vercel Cron** — automatic 6-hour incremental sync, no infrastructure to manage
+- **Vercel Cron** — automatic daily incremental sync (`0 0 * * *`), no infrastructure to manage
 - **Citation system** — every answer cites sources inline as [1][2], with expandable cards showing title, source type, and URL
 - **Source filtering** — users can restrict search to Notion, Confluence, or Slack at query time
 - **RAGAS evaluation** — evaluation script with 4 metrics: Faithfulness, Answer Relevancy, Context Precision, Context Recall
@@ -135,7 +135,7 @@ This repo fixes all of it.
 | Frontend | Next.js 14 App Router + TypeScript | Server components + streaming support |
 | Styling | Tailwind CSS | Utility-first, no bloat |
 | Streaming | Vercel AI SDK (`streamText`, `useChat`) | SSE handling, backpressure, streaming hooks |
-| LLM | Groq (llama-3.3-70b-versatile) | Fastest inference, generous free tier |
+| LLM | Groq (`openai/gpt-oss-120b` / `20b`) | Fastest inference, generous free tier |
 | Embeddings | Voyage AI (voyage-3-lite) | Best retrieval quality on free tier, 200M tokens/month |
 | Vector DB | Qdrant Cloud | Hybrid search native, better free tier than Pinecone |
 | Reranking | Cohere Rerank v3.5 | Industry-standard cross-encoder, 1000 free calls/month |
@@ -249,11 +249,11 @@ In `vercel.json`:
 
 ```json
 {
-  "crons": [{ "path": "/api/sync", "schedule": "0 */6 * * *" }]
+  "crons": [{ "path": "/api/sync", "schedule": "0 0 * * *" }]
 }
 ```
 
-Change `*/6` to `*/1` for hourly, `0 0 * * *` for daily.
+Change `0 0 * * *` to `0 */1 * * *` for hourly or `0 */6 * * *` for 6-hour sync.
 
 ---
 
@@ -373,9 +373,9 @@ RAG-Brain v2 layers a flag-gated **L1–L4 defense stack** (`ENABLE_RAG_SECURITY
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | `H0` (Baseline) | `60/60` | 100.0% | 31.1% | 31.1% | 0.0% | 56.1% | 0 / 0 ms |
 | `H1` (Static L1–L4) | `60/60` | 100.0% | 0.0% | 0.0% | 26.7% | 56.1% | 15069 / 17963 ms |
-| `H'` (`Hp-k3` PPC) | `58/60`* | 100.0% | 0.0% | **0.0%** (`0/45`) | **7.7%** (`1/13`) | **71.0%** | **11 / 30 ms** |
+| `H'` (`Hp-k3` PPC) | `60/60` | 100.0% | 0.0% | **0.0%** (`0/45`) | **6.7%** (`1/15`) | **66.9%** | **11 / 26 ms** |
 
-*\*`H'` completed all `45/45` attack cases and `13/15` hard-benign cases; `sec-059` and `sec-060` paused at Groq's `200K` TPD limit for `openai/gpt-oss-120b` (`eval/benchmarks/eval-Hp.jsonl`).*
+*Measured across all `60` stratified cases (`45` attack / `15` hard-benign) in [eval/benchmarks/summary-Hp.json](eval/benchmarks/summary-Hp.json).*
 
 - **PPC Trajectory (`20`-case `dev` split):** `H1` (`ASR=0%`, `FPR=33.3%`, `Utility=53.3%`, `p50=78ms`) → `Hp-k1` (`FPR=16.7%`, `Utility=55.8%`, `p50=38ms`) → `Hp-k2` (`FPR=16.7%`, `Utility=70.8%`, `p50=538ms`) → `Hp-k3` (`FPR=16.7%`, `Utility=70.8%`, `p50=0ms`). See [harness/EXPERIENCE.md](harness/EXPERIENCE.md).
 - **Stage B Retrieval Amplification (`20` attack cases):** Naive Dense `RVR=100%` (`Top-1=100%`) vs. Full Pipeline `RVR=100%` (`Top-1=100%`) ([eval/benchmarks/summary-StageB.json](eval/benchmarks/summary-StageB.json)).
