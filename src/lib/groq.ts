@@ -5,6 +5,7 @@ export const groq = new Groq({
 })
 
 export const MODELS = {
-  fast: 'llama-3.1-8b-instant',      // low latency, good for query rewriting
-  quality: 'llama-3.3-70b-versatile', // best quality, use for final answer
+  fast: 'openai/gpt-oss-20b', // low latency, good for query rewriting & HyDE
+  quality: 'openai/gpt-oss-120b', // best quality, use for final answer
+  promptGuard: 'meta-llama/llama-prompt-guard-2-86m', // L2 prompt injection classifier (512 ctx)
 } as const

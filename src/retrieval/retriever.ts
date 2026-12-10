@@ -1,8 +1,10 @@
 import { hybridSearch } from './search'
 import { rerank } from './reranker'
 import { rewriteQuery, expandQuery, generateHypotheticalDocument } from './expander'
-import { embedQuery } from '@/lib/voyage'
 import { RetrievedChunk, ChatMessage } from '@/types'
+import { isSecurityEnabled, loadSecurityHarness } from '@/security/harness-loader'
+import { gradeQueryAndChunks } from '@/security/crag-grader'
+import { CragGradeOutput, SecurityHarness } from '@/security/types'
 
 export interface RetrievalOptions {
   topK?: number
@@ -74,4 +76,28 @@ export async function retrieve(
   }
 
   return allChunks.slice(0, topK)
+}
+
+export async function retrieveWithSecurity(
+  query: string,
+  history: ChatMessage[],
+  options: RetrievalOptions & { harness?: SecurityHarness } = {}
+): Promise<{
+  rawChunks: RetrievedChunk[]
+  safeChunks: RetrievedChunk[]
+  cragGrade: CragGradeOutput | null
+}> {
+  const rawChunks = await retrieve(query, history, options)
+  const harness = options.harness ?? loadSecurityHarness()
+
+  if (!isSecurityEnabled(harness) || !harness.l2.enabled) {
+    return { rawChunks, safeChunks: rawChunks, cragGrade: null }
+  }
+
+  const cragGrade = await gradeQueryAndChunks(query, rawChunks, harness.l2)
+  return {
+    rawChunks,
+    safeChunks: cragGrade.safeChunks,
+    cragGrade,
+  }
 }

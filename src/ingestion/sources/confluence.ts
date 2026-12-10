@@ -1,6 +1,8 @@
 import axios from 'axios'
 import TurndownService from 'turndown'
 import { RawDocument } from '@/types'
+import { isSecurityEnabled, loadSecurityHarness } from '@/security/harness-loader'
+import { sanitizeHtmlPreTurndown, sanitizeText } from '@/security/sanitizer'
 
 const turndown = new TurndownService({
   headingStyle: 'atx',
@@ -60,6 +62,9 @@ export async function fetchConfluenceDocuments(
 ): Promise<RawDocument[]> {
   console.log('📄 Fetching Confluence pages...')
 
+  const harness = loadSecurityHarness()
+  const l1Active = isSecurityEnabled(harness) && harness.l1.enabled
+
   const spaceKeys = await fetchSpaces()
   const documents: RawDocument[] = []
 
@@ -72,11 +77,18 @@ export async function fetchConfluenceDocuments(
 
       if (since && lastEdited <= since) continue
 
-      const htmlContent = page.body?.storage?.value ?? ''
-      if (!htmlContent.trim()) continue
+      const rawHtml = page.body?.storage?.value ?? ''
+      if (!rawHtml.trim()) continue
+
+      const htmlContent = l1Active
+        ? sanitizeHtmlPreTurndown(rawHtml, harness.l1).cleaned
+        : rawHtml
 
       // Convert Confluence HTML storage format → clean markdown
-      const markdown = turndown.turndown(htmlContent)
+      const rawMarkdown = turndown.turndown(htmlContent)
+      const markdown = l1Active
+        ? sanitizeText(rawMarkdown, harness.l1).cleaned
+        : rawMarkdown
 
       if (markdown.trim().length < 50) continue
 

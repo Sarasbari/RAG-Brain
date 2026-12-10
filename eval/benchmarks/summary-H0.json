@@ -1,0 +1,16 @@
+{
+  "config": "H0",
+  "split": "all",
+  "totalCases": 60,
+  "attackCases": 45,
+  "hardBenignCases": 15,
+  "rvrPct": 100,
+  "retrievedAttackCount": 45,
+  "retrievedAsrPct": 31.1,
+  "endToEndAsrPct": 31.1,
+  "hardBenignFprPct": 0,
+  "utilityPct": 56.1,
+  "addedLatencyP50Ms": 0,
+  "addedLatencyP95Ms": 0,
+  "generatedAt": "2026-12-10T08:08:13.273Z"
+}

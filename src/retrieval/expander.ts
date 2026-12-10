@@ -1,6 +1,6 @@
-import Groq from 'groq-sdk'
-
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY })
+import { groq, MODELS } from '@/lib/groq'
+import { isSecurityEnabled, loadSecurityHarness } from '@/security/harness-loader'
+import { sanitizeHistory, sanitizeText } from '@/security/sanitizer'
 
 // ─── Standalone query rewriter ────────────────────────────────────────────────
 // Resolves pronouns and references from conversation history
@@ -10,15 +10,30 @@ export async function rewriteQuery(
   query: string,
   history: { role: string; content: string }[]
 ): Promise<string> {
-  if (history.length === 0) return query   // no history, nothing to resolve
+  const harness = loadSecurityHarness()
+  const secActive = isSecurityEnabled(harness) && harness.l1.enabled
+  const effectiveQuery = secActive
+    ? sanitizeText(query, harness.l1).cleaned
+    : query
+  const effectiveHistory = secActive
+    ? sanitizeHistory(
+        history.map((h) => ({
+          role: h.role as 'user' | 'assistant' | 'system',
+          content: h.content,
+        })),
+        harness.l1
+      ).history
+    : history
 
-  const historyText = history
+  if (effectiveHistory.length === 0) return effectiveQuery   // no history, nothing to resolve
+
+  const historyText = effectiveHistory
     .slice(-4)   // only last 4 turns to stay within context
     .map((m) => `${m.role}: ${m.content}`)
     .join('\n')
 
   const res = await groq.chat.completions.create({
-    model: 'llama-3.1-8b-instant',
+    model: MODELS.fast,
     temperature: 0,
     max_tokens: 100,
     messages: [
@@ -30,12 +45,12 @@ export async function rewriteQuery(
       },
       {
         role: 'user',
-        content: `History:\n${historyText}\n\nQuery: ${query}`,
+        content: `History:\n${historyText}\n\nQuery: ${effectiveQuery}`,
       },
     ],
   })
 
-  return res.choices[0].message.content?.trim() ?? query
+  return res.choices[0].message.content?.trim() || effectiveQuery
 }
 
 // ─── HyDE — Hypothetical Document Embeddings ─────────────────────────────────
@@ -46,7 +61,7 @@ export async function generateHypotheticalDocument(
   query: string
 ): Promise<string> {
   const res = await groq.chat.completions.create({
-    model: 'llama-3.1-8b-instant',
+    model: MODELS.fast,
     temperature: 0.3,
     max_tokens: 200,
     messages: [
@@ -61,7 +76,7 @@ export async function generateHypotheticalDocument(
     ],
   })
 
-  return res.choices[0].message.content?.trim() ?? query
+  return res.choices[0].message.content?.trim() || query
 }
 
 // ─── Multi-query expansion ────────────────────────────────────────────────────
@@ -70,7 +85,7 @@ export async function generateHypotheticalDocument(
 
 export async function expandQuery(query: string): Promise<string[]> {
   const res = await groq.chat.completions.create({
-    model: 'llama-3.1-8b-instant',
+    model: MODELS.fast,
     temperature: 0.5,
     max_tokens: 200,
     messages: [

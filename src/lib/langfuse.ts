@@ -1,4 +1,5 @@
 import { Langfuse } from 'langfuse'
+import { SecurityAuditSummary } from '@/security/types'
 
 export const langfuse = new Langfuse({
   publicKey: process.env.LANGFUSE_PUBLIC_KEY!,
@@ -15,4 +16,27 @@ export async function flushLangfuse() {
   } catch (err) {
     console.warn('Langfuse flush failed:', err)
   }
+}
+
+export function recordSecurityGuardSpan(
+  trace: ReturnType<typeof langfuse.trace>,
+  summary: SecurityAuditSummary
+) {
+  const span = trace.span({
+    name: 'security-guard',
+    input: {
+      chunkCount: summary.chunkGrades.length,
+      queryBlocked: summary.queryBlocked,
+    },
+  })
+
+  span.end({
+    output: {
+      flags: summary.flags,
+      prompt_guard_scores: summary.promptGuardScores,
+      quarantined_chunk_ids: summary.quarantinedChunkIds,
+      output_violations: summary.outputViolations,
+      security_latency_ms: summary.securityLatencyMs,
+    },
+  })
 }

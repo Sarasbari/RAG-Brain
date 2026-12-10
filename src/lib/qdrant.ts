@@ -5,7 +5,8 @@ export const qdrant = new QdrantClient({
   apiKey: process.env.QDRANT_API_KEY || undefined,
 })
 
-export const COLLECTION_NAME = 'knowledge_base'
+export const COLLECTION_NAME =
+  process.env.QDRANT_COLLECTION_NAME || 'knowledge_base'
 export const VECTOR_SIZE = 1024   // voyage-3-lite output dimension
 
 export async function ensureCollection() {
