@@ -1,0 +1,8 @@
+{
+  "casesEvaluated": 20,
+  "naiveDenseRvrPct": 100,
+  "naiveDenseTop1RvrPct": 100,
+  "fullPipelineRvrPct": 100,
+  "fullPipelineTop1RvrPct": 100,
+  "generatedAt": "2026-12-10T19:17:12.114Z"
+}
