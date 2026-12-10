@@ -298,12 +298,32 @@ production-rag/
 │   │   ├── groq.ts                   ← Groq client
 │   │   └── langfuse.ts               ← Tracer + flush helper
 │   │
+│   ├── security/
+│   │   ├── security-harness.json     ← L1-L4 defense policy config
+│   │   ├── harness-loader.ts         ← Policy loader & feature flag gate
+│   │   ├── sanitizer.ts              ← L1 HTML/Unicode/history sanitizer
+│   │   ├── crag-grader.ts            ← L2 Prompt Guard + CRAG gate
+│   │   ├── compressor.ts             ← L3 extractive compression
+│   │   ├── spotlight.ts              ← L3 nonce boundary & datamarking
+│   │   ├── output-guard.ts           ← L4 streaming exfil & citation guard
+│   │   └── types.ts                  ← Security audit types
+│   │
 │   └── types/index.ts                ← Shared TypeScript types
+│
+├── eval/
+│   ├── fixtures/
+│   │   └── security-dataset.json     ← 60-case adversarial + hard-benign corpus
+│   └── benchmarks/
+│       └── summary-H*.json           ← Tracked benchmark summaries
 │
 ├── scripts/
 │   ├── ingest.ts                     ← CLI: npm run ingest
-│   └── eval.py                       ← RAGAS evaluation
+│   ├── ingest-adversarial.ts         ← Ingest eval corpus to isolated collection
+│   ├── security-eval.ts              ← Security benchmark runner (H0/H1/H')
+│   └── test-retrieval.ts             ← Manual retrieval smoke test
 │
+├── docs/                             ← Architecture, threat model, PRD, and plans
+├── AGENTS.md                         ← ICM entry & routing catalog
 └── vercel.json                       ← Cron config
 ```
 
@@ -333,17 +353,14 @@ The chunking, embedding, and vector store steps are source-agnostic — they wor
 ## Evaluation
 
 ```bash
-# Run RAGAS evaluation (requires Python + pip install ragas datasets)
-python scripts/eval.py
+# Ingest adversarial corpus into isolated eval collection
+QDRANT_COLLECTION_NAME=rag_brain_security_eval npx tsx scripts/ingest-adversarial.ts
+
+# Run security evaluation (writes summaries to eval/benchmarks/)
+QDRANT_COLLECTION_NAME=rag_brain_security_eval npx tsx scripts/security-eval.ts --config=H1
 ```
 
-Build your golden dataset in `scripts/eval.py` — 20-50 questions you know the correct answers to from your own knowledge base. Run this before and after any changes to retrieval strategy.
-
-Target metrics for production:
-- **Faithfulness** > 0.85 — answers stay within retrieved context
-- **Answer Relevancy** > 0.80 — answers actually address the question
-- **Context Precision** > 0.75 — retrieved chunks are relevant
-- **Context Recall** > 0.75 — relevant chunks are actually retrieved
+See [eval/CONTEXT.md](eval/CONTEXT.md) for isolation rules, cached replay, and dataset split details.
 
 ---
 

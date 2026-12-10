@@ -22,7 +22,10 @@
 
 # misc
 .DS_Store
+Thumbs.db
 *.pem
+*.log
+.vscode/
 
 # debug
 npm-debug.log*
@@ -42,3 +45,16 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# python / icm tools
+__pycache__/
+*.py[cod]
+.venv/
+viz.html
+
+# security eval artifacts (keep summary JSON/MD)
+eval/benchmarks/*.jsonl
+eval/benchmarks/*-cache.json
+
+CLAUDE.md
+GEMINI.md
