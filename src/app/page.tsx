@@ -2,6 +2,11 @@
 
 import { useState, useRef, useEffect } from 'react'
 import { Citation, ChatMessage } from '@/types'
+import { SecurityInspector } from '@/components/SecurityInspector'
+import { SecurityAuditSummary } from '@/security/types'
+
+const ENABLE_SECURITY_INSPECTOR =
+  process.env.NEXT_PUBLIC_ENABLE_SECURITY_INSPECTOR === 'true'
 
 // ─── Source badge ─────────────────────────────────────────────────────────────
 
@@ -88,6 +93,9 @@ function MessageBubble({
           }}
         />
         {!isUser && citations && <CitationList citations={citations} />}
+        {!isUser && ENABLE_SECURITY_INSPECTOR && (
+          <SecurityInspector audit={message.securityAudit} />
+        )}
         {!isUser && <FeedbackButtons queryId={message.queryId} />}
       </div>
     </div>
@@ -233,6 +241,7 @@ function FeedbackButtons({
 interface MessageWithCitations extends ChatMessage {
   citations?: Citation[]
   queryId?: string
+  securityAudit?: SecurityAuditSummary
 }
 
 export default function ChatPage() {
@@ -283,6 +292,15 @@ export default function ChatPage() {
         : []
 
       const rawQueryId = res.headers.get('X-Query-Id')
+      const rawSecurityAudit = ENABLE_SECURITY_INSPECTOR
+        ? res.headers.get('X-Security-Audit')
+        : null
+      let securityAudit: SecurityAuditSummary | undefined
+      if (rawSecurityAudit) {
+        try {
+          securityAudit = JSON.parse(rawSecurityAudit) as SecurityAuditSummary
+        } catch {}
+      }
 
       // Stream the response body
       const reader = res.body!.getReader()
@@ -291,7 +309,13 @@ export default function ChatPage() {
       // Add empty assistant message that we'll fill as tokens stream in
       setMessages((prev) => [
         ...prev,
-        { role: 'assistant', content: '', citations, queryId: rawQueryId ?? undefined },
+        {
+          role: 'assistant',
+          content: '',
+          citations,
+          queryId: rawQueryId ?? undefined,
+          securityAudit,
+        },
       ])
 
       let buffer = ''
@@ -366,6 +390,11 @@ export default function ChatPage() {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {ENABLE_SECURITY_INSPECTOR && (
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200">
+              🛡️ Security Inspector
+            </span>
+          )}
           <div className="w-2 h-2 rounded-full bg-green-400" />
           <span className="text-xs text-gray-400">Connected</span>
         </div>
