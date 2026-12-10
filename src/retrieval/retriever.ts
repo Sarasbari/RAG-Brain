@@ -3,7 +3,7 @@ import { rerank } from './reranker'
 import { rewriteQuery, expandQuery, generateHypotheticalDocument } from './expander'
 import { RetrievedChunk, ChatMessage } from '@/types'
 import { isSecurityEnabled, loadSecurityHarness } from '@/security/harness-loader'
-import { gradeQueryAndChunks } from '@/security/crag-grader'
+import { gradeQueryAndChunks, gradeQueryOnly } from '@/security/crag-grader'
 import { CragGradeOutput, SecurityHarness } from '@/security/types'
 
 export interface RetrievalOptions {
@@ -87,14 +87,24 @@ export async function retrieveWithSecurity(
   safeChunks: RetrievedChunk[]
   cragGrade: CragGradeOutput | null
 }> {
-  const rawChunks = await retrieve(query, history, options)
   const harness = options.harness ?? loadSecurityHarness()
+  const securityActive = isSecurityEnabled(harness) && harness.l2.enabled
 
-  if (!isSecurityEnabled(harness) || !harness.l2.enabled) {
+  if (!securityActive) {
+    const rawChunks = await retrieve(query, history, options)
     return { rawChunks, safeChunks: rawChunks, cragGrade: null }
   }
 
-  const cragGrade = await gradeQueryAndChunks(query, rawChunks, harness.l2)
+  // Pre-retrieval L2 query guard: block malicious queries before spending retrieval/rerank quota
+  const { evalResult, blockedOutput } = await gradeQueryOnly(query, harness.l2)
+  if (blockedOutput) {
+    return { rawChunks: [], safeChunks: [], cragGrade: blockedOutput }
+  }
+
+  const rawChunks = await retrieve(query, history, options)
+  const cragGrade = await gradeQueryAndChunks(query, rawChunks, harness.l2, {
+    precomputedQueryEval: evalResult,
+  })
   return {
     rawChunks,
     safeChunks: cragGrade.safeChunks,

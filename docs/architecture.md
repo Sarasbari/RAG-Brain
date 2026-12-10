@@ -6,7 +6,7 @@
 flowchart TD
   subgraph Ingestion["Ingestion Pipeline"]
     S1["Notion / Confluence / Slack<br/>(src/ingestion/sources/*)"] --> CH["RecursiveCharacterTextSplitter<br/>1024 chars / 128 overlap (chunker.ts)"]
-    CH --> EM["Voyage AI voyage-3-lite<br/>1024-dim (embedder.ts)"]
+    CH --> EM["Voyage AI voyage-3-lite<br/>512-dim (embedder.ts)"]
     EM --> QD["Qdrant Collection<br/>QDRANT_COLLECTION_NAME || knowledge_base"]
     EM --> PG["Neon Postgres<br/>sync_state & document_registry"]
   end
@@ -29,7 +29,7 @@ flowchart TD
 | Layer | File | Responsibility | External Dependencies |
 | :--- | :--- | :--- | :--- |
 | LLM & Guard Models | `src/lib/groq.ts` | Shared Groq client + `MODELS` (`fast`: `openai/gpt-oss-20b`, `quality`: `openai/gpt-oss-120b`, `promptGuard`: `meta-llama/llama-prompt-guard-2-86m`) | Groq API |
-| Vector Store | `src/lib/qdrant.ts` | Qdrant client + `COLLECTION_NAME` (`process.env.QDRANT_COLLECTION_NAME \|\| 'knowledge_base'`), `VECTOR_SIZE = 1024` | Qdrant Cloud |
+| Vector Store | `src/lib/qdrant.ts` | Qdrant client + `COLLECTION_NAME` (`process.env.QDRANT_COLLECTION_NAME \|\| 'knowledge_base'`), `VECTOR_SIZE = 512` | Qdrant Cloud |
 | Embeddings | `src/lib/voyage.ts`, `src/ingestion/embedder.ts` | Query & document embeddings (`voyage-3-lite`, batch `128`) | Voyage AI |
 | Sources | `src/ingestion/sources/{notion,confluence,slack}.ts` | Fetch pages/threads; Confluence converts HTML storage via `turndown` | Notion, Atlassian, Slack |
 | Ingestion | `src/ingestion/{chunker,pipeline}.ts` | Chunk (`1024`/`128`), embed, upsert to Qdrant, update `sync_state` & `document_registry` | Qdrant, Neon Postgres |
