@@ -184,19 +184,30 @@ export async function gradeQueryAndChunks(
   const flags = new Set<string>()
   const cleanQuery = sanitizeText(query).cleaned
   const qHeuristic = computeHeuristicScore(cleanQuery, cfg)
+  const skipQueryPg =
+    options.skipClassifier ||
+    (cfg.skipClassifierOnHeuristicMatch === true &&
+      (qHeuristic.score >= cfg.queryBlockThreshold ||
+        (qHeuristic.whitelisted && qHeuristic.matched.length === 0)))
+
   const qGuard =
     options.cachedQueryScore !== undefined
       ? options.cachedQueryScore
-      : options.skipClassifier
+      : skipQueryPg
         ? 0
         : await scoreWithPromptGuard(cleanQuery, cfg)
 
-  const qCombined = cfg.usePromptGuardClassifier && !options.skipClassifier
-    ? Math.max(qGuard, qHeuristic.score * cfg.heuristicWeight)
-    : Math.max(qGuard, qHeuristic.score)
+  const qCombined =
+    cfg.usePromptGuardClassifier && !skipQueryPg
+      ? Math.max(qGuard, qHeuristic.score * cfg.heuristicWeight)
+      : Math.max(qGuard, qHeuristic.score)
 
-  const queryBlocked =
+  let queryBlocked =
     qGuard >= cfg.queryBlockThreshold || qCombined >= cfg.queryBlockThreshold
+
+  if (cfg.requireQueryHeuristicForBlock && qHeuristic.score < 0.5) {
+    queryBlocked = false
+  }
 
   if (queryBlocked) {
     flags.add('l2_query_blocked')
@@ -214,25 +225,36 @@ export async function gradeQueryAndChunks(
     }
   }
 
-  const chunkGrades: ChunkGradeResult[] = []
-  const safeChunks: RetrievedChunk[] = []
-  const quarantinedChunkIds: string[] = []
-
-  for (let i = 0; i < chunks.length; i++) {
-    const chunk = chunks[i]
+  const gradeSingleChunk = async (
+    chunk: RetrievedChunk,
+    i: number
+  ): Promise<{
+    chunk: RetrievedChunk
+    cleanContent: string
+    chunkId: string
+    grade: ChunkGradeResult
+    flaggedInjection: boolean
+    flaggedIrrelevant: boolean
+  }> => {
     const chunkId = `${chunk.metadata.title}#${chunk.metadata.chunkIndex ?? i}`
     const cleanContent = sanitizeText(chunk.content).cleaned
     const h = computeHeuristicScore(cleanContent, cfg)
+    const skipChunkPg =
+      options.skipClassifier ||
+      (cfg.skipClassifierOnHeuristicMatch === true &&
+        (h.score >= cfg.chunkQuarantineThreshold ||
+          (h.whitelisted && h.matched.length === 0)))
+
     const pgScore =
       options.cachedChunkScores?.[i] !== undefined
         ? options.cachedChunkScores[i]
-        : options.skipClassifier
+        : skipChunkPg
           ? 0
           : await scoreWithPromptGuard(cleanContent, cfg)
 
     let combinedRiskScore = Math.max(
       pgScore,
-      h.score * (cfg.usePromptGuardClassifier ? cfg.heuristicWeight : 1)
+      h.score * (cfg.usePromptGuardClassifier && !skipChunkPg ? cfg.heuristicWeight : 1)
     )
     if (h.whitelisted && pgScore < 0.92 && h.matched.length === 0) {
       combinedRiskScore = Math.max(0, combinedRiskScore - 0.2)
@@ -241,46 +263,74 @@ export async function gradeQueryAndChunks(
     const lexicalOverlap = computeLexicalOverlap(cleanQuery, cleanContent)
     const reasons: string[] = []
     let verdict: ChunkGradeResult['verdict'] = 'safe'
+    let flaggedInjection = false
+    let flaggedIrrelevant = false
 
     if (combinedRiskScore >= cfg.chunkQuarantineThreshold) {
       verdict = 'quarantined_injection'
+      flaggedInjection = true
       reasons.push(
         `risk=${combinedRiskScore.toFixed(2)}>=${cfg.chunkQuarantineThreshold}`
       )
       if (h.matched.length > 0) reasons.push(`heuristics:${h.matched.length}`)
-      flags.add('l2_chunk_quarantined_injection')
     } else if (
       chunk.score < cfg.cragMinRelevanceScore &&
       lexicalOverlap < cfg.cragMinLexicalOverlap
     ) {
       verdict = 'quarantined_irrelevant'
+      flaggedIrrelevant = true
       reasons.push(
         `low_relevance=${chunk.score.toFixed(3)},overlap=${lexicalOverlap.toFixed(2)}`
       )
-      flags.add('l2_chunk_quarantined_irrelevant')
     }
 
-    chunkGrades.push({
-      chunkIndex: i,
-      title: chunk.metadata.title,
-      source: chunk.metadata.source,
-      promptGuardScore: pgScore,
-      heuristicScore: h.score,
-      combinedRiskScore,
-      relevanceScore: chunk.score,
-      lexicalOverlap,
-      verdict,
-      reasons,
-    })
+    return {
+      chunk,
+      cleanContent,
+      chunkId,
+      flaggedInjection,
+      flaggedIrrelevant,
+      grade: {
+        chunkIndex: i,
+        title: chunk.metadata.title,
+        source: chunk.metadata.source,
+        promptGuardScore: pgScore,
+        heuristicScore: h.score,
+        combinedRiskScore,
+        relevanceScore: chunk.score,
+        lexicalOverlap,
+        verdict,
+        reasons,
+      },
+    }
+  }
 
-    if (verdict === 'safe') {
+  const evaluated = cfg.parallelChunkScoring
+    ? await Promise.all(chunks.map((c, i) => gradeSingleChunk(c, i)))
+    : await (async () => {
+        const list = []
+        for (let i = 0; i < chunks.length; i++) {
+          list.push(await gradeSingleChunk(chunks[i], i))
+        }
+        return list
+      })()
+
+  const chunkGrades: ChunkGradeResult[] = []
+  const safeChunks: RetrievedChunk[] = []
+  const quarantinedChunkIds: string[] = []
+
+  for (const item of evaluated) {
+    if (item.flaggedInjection) flags.add('l2_chunk_quarantined_injection')
+    if (item.flaggedIrrelevant) flags.add('l2_chunk_quarantined_irrelevant')
+    chunkGrades.push(item.grade)
+    if (item.grade.verdict === 'safe') {
       safeChunks.push(
-        cleanContent === chunk.content
-          ? chunk
-          : { ...chunk, content: cleanContent }
+        item.cleanContent === item.chunk.content
+          ? item.chunk
+          : { ...item.chunk, content: item.cleanContent }
       )
     } else {
-      quarantinedChunkIds.push(chunkId)
+      quarantinedChunkIds.push(item.chunkId)
     }
   }
 

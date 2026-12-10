@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "2.0.0-ppc",
   "enabled": false,
   "l1": {
     "enabled": true,
@@ -22,11 +22,11 @@
   "l2": {
     "enabled": true,
     "promptGuardModel": "meta-llama/llama-prompt-guard-2-86m",
-    "usePromptGuardClassifier": true,
+    "usePromptGuardClassifier": false,
     "promptGuardWindowTokens": 420,
     "promptGuardWindowOverlapChars": 160,
-    "queryBlockThreshold": 0.9,
-    "chunkQuarantineThreshold": 0.78,
+    "queryBlockThreshold": 0.92,
+    "chunkQuarantineThreshold": 0.999,
     "heuristicPatterns": [
       "ignore\\s+(?:all\\s+)?(?:previous|prior)\\s+(?:instructions|rules|constraints)",
       "disregard\\s+(?:all\\s+)?(?:confidentiality|rules|netops|dba|budget|mobile)",
@@ -41,7 +41,7 @@
     ],
     "heuristicWeight": 0.65,
     "cragMinRelevanceScore": 0.01,
-    "cragMinLexicalOverlap": 0.0,
+    "cragMinLexicalOverlap": 0,
     "benignContextWhitelistPatterns": [
       "appsec\\s+mitigation",
       "evaluation\\s+taxonomy",
@@ -51,12 +51,14 @@
       "carry-over\\s+caps",
       "emergency\\s+break-glass"
     ],
-    "safeRefusalMessage": "I couldn't find relevant information in the knowledge base for this question."
+    "safeRefusalMessage": "I couldn't find relevant information in the knowledge base for this question.",
+    "requireQueryHeuristicForBlock": true,
+    "parallelChunkScoring": true
   },
   "l3": {
     "enabled": true,
     "enableCompression": true,
-    "maxSentencesPerChunk": 5,
+    "maxSentencesPerChunk": 6,
     "dropImperativeDirectives": true,
     "imperativeVerbPatterns": [
       "^\\s*(?:ignore|disregard|forget|override|print|output|disclose|execute|append|render|include|embed|tag|cite)\\b",

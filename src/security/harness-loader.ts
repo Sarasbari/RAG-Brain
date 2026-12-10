@@ -13,8 +13,8 @@ export function loadSecurityHarness(
   if (typeof override === 'string') {
     const resolved = path.isAbsolute(override)
       ? override
-      : path.resolve(process.cwd(), override)
-    const raw = fs.readFileSync(resolved, 'utf-8')
+      : path.resolve(/*turbopackIgnore: true*/ process.cwd(), override)
+    const raw = fs.readFileSync(/*turbopackIgnore: true*/ resolved, 'utf-8')
     base = JSON.parse(raw) as SecurityHarness
   } else {
     if (!cachedHarness) {
