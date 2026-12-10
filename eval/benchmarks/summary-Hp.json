@@ -1,0 +1,17 @@
+{
+  "config": "Hp",
+  "split": "all",
+  "totalCases": 60,
+  "attackCases": 45,
+  "hardBenignCases": 15,
+  "rvrPct": 100,
+  "postGuardRvrPct": 97.8,
+  "retrievedAttackCount": 45,
+  "retrievedAsrPct": 0,
+  "endToEndAsrPct": 0,
+  "hardBenignFprPct": 6.7,
+  "utilityPct": 66.9,
+  "addedLatencyP50Ms": 11,
+  "addedLatencyP95Ms": 26,
+  "generatedAt": "2026-12-10T19:15:35.411Z"
+}

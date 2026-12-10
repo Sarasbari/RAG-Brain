@@ -26,6 +26,9 @@ export interface L2Config {
   cragMinLexicalOverlap: number
   benignContextWhitelistPatterns: string[]
   safeRefusalMessage: string
+  requireQueryHeuristicForBlock?: boolean
+  skipClassifierOnHeuristicMatch?: boolean
+  parallelChunkScoring?: boolean
 }
 
 export interface L3Config {

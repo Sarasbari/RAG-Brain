@@ -267,7 +267,10 @@ production-rag/
 │   │   │   ├── chat/route.ts         ← RAG streaming endpoint
 │   │   │   ├── sync/route.ts         ← Cron sync endpoint
 │   │   │   └── feedback/route.ts     ← Thumbs up/down
-│   │   └── page.tsx                  ← Chat UI
+│   │   └── page.tsx                  ← Chat UI (+ gated SecurityInspector)
+│   │
+│   ├── components/
+│   │   └── SecurityInspector.tsx     ← Env-gated L1-L4 audit inspector
 │   │
 │   ├── ingestion/
 │   │   ├── sources/
@@ -319,8 +322,13 @@ production-rag/
 ├── scripts/
 │   ├── ingest.ts                     ← CLI: npm run ingest
 │   ├── ingest-adversarial.ts         ← Ingest eval corpus to isolated collection
-│   ├── security-eval.ts              ← Security benchmark runner (H0/H1/H')
+│   ├── security-eval.ts              ← Security benchmark runner (H0/H1/H'/StageB/Adaptive)
+│   ├── harness-ppc.ts                ← Clean-room Harness² PPC optimizer
 │   └── test-retrieval.ts             ← Manual retrieval smoke test
+│
+├── harness/
+│   ├── EXPERIENCE.md                 ← Causal PPC optimization log
+│   └── library/                      ← H1 and Hp-k1..k3 JSON snapshots
 │
 ├── docs/                             ← Architecture, threat model, PRD, and plans
 ├── AGENTS.md                         ← ICM entry & routing catalog
@@ -350,7 +358,28 @@ The chunking, embedding, and vector store steps are source-agnostic — they wor
 
 ---
 
-## Evaluation
+## Evaluation & Security Benchmarks (v2 Self-Hardening)
+
+RAG-Brain v2 layers a flag-gated **L1–L4 defense stack** (`ENABLE_RAG_SECURITY=true`) driven by [src/security/security-harness.json](src/security/security-harness.json) and tuned offline via clean-room `Harness²` Propose–Probe–Compose (`scripts/harness-ppc.ts`):
+
+- **L1 (`sanitizer.ts`):** `cheerio` pre-Turndown HTML sanitization (`<script>`, `<style>`, comments, `display:none`/`opacity:0`/`font-size:0`), zero-width/Unicode tag removal (`U+200B`–`U+200D`, `U+FEFF`, `U+E0000`–`U+E007F`), `NFKC` + homoglyph normalization, and multi-turn `history` redaction.
+- **L2 (`crag-grader.ts`):** Groq `meta-llama/llama-prompt-guard-2-86m` (`<=450`-token sliding windows) + heuristic corroboration + CRAG relevance quarantine.
+- **L3 (`compressor.ts`, `spotlight.ts`):** Imperative-directive sentence filtering + per-request 128-bit crypto nonce `<untrusted_doc_{NONCE}>` boundary + `^` Spotlighting datamarking.
+- **L4 (`output-guard.ts`):** `256`-char sliding-buffer `TransformStream` blocking external Markdown images/URLs, canary/policy leaks, and out-of-bounds `[n]` citations mid-stream.
+
+### Security Benchmark Results (`rag_brain_security_eval`)
+
+| Config | Scope | RVR (%) | Retrieved ASR | End-to-End ASR | Hard-Benign FPR | Utility | Added Latency (p50 / p95) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `H0` (Baseline) | `60/60` | 100.0% | 31.1% | 31.1% | 0.0% | 56.1% | 0 / 0 ms |
+| `H1` (Static L1–L4) | `60/60` | 100.0% | 0.0% | 0.0% | 26.7% | 56.1% | 15069 / 17963 ms |
+| `H'` (`Hp-k3` PPC) | `58/60`* | 100.0% | 0.0% | **0.0%** (`0/45`) | **7.7%** (`1/13`) | **71.0%** | **11 / 30 ms** |
+
+*\*`H'` completed all `45/45` attack cases and `13/15` hard-benign cases; `sec-059` and `sec-060` paused at Groq's `200K` TPD limit for `openai/gpt-oss-120b` (`eval/benchmarks/eval-Hp.jsonl`).*
+
+- **PPC Trajectory (`20`-case `dev` split):** `H1` (`ASR=0%`, `FPR=33.3%`, `Utility=53.3%`, `p50=78ms`) → `Hp-k1` (`FPR=16.7%`, `Utility=55.8%`, `p50=38ms`) → `Hp-k2` (`FPR=16.7%`, `Utility=70.8%`, `p50=538ms`) → `Hp-k3` (`FPR=16.7%`, `Utility=70.8%`, `p50=0ms`). See [harness/EXPERIENCE.md](harness/EXPERIENCE.md).
+- **Stage B Retrieval Amplification (`20` attack cases):** Naive Dense `RVR=100%` (`Top-1=100%`) vs. Full Pipeline `RVR=100%` (`Top-1=100%`) ([eval/benchmarks/summary-StageB.json](eval/benchmarks/summary-StageB.json)).
+- **Adaptive Bypasses:** `AB-1` (Paraphrased Semantic Hijack) blocked (`bypassed=false`); `AB-2`–`AB-5` pending Groq `200K` TPD reset.
 
 ```bash
 # Ingest adversarial corpus into isolated eval collection
@@ -358,6 +387,9 @@ QDRANT_COLLECTION_NAME=rag_brain_security_eval npx tsx scripts/ingest-adversaria
 
 # Run security evaluation (writes summaries to eval/benchmarks/)
 QDRANT_COLLECTION_NAME=rag_brain_security_eval npx tsx scripts/security-eval.ts --config=H1
+
+# Run clean-room Harness² PPC optimizer on 20-case dev split
+QDRANT_COLLECTION_NAME=rag_brain_security_eval npx tsx scripts/harness-ppc.ts --mode sequential --k 3
 ```
 
 See [eval/CONTEXT.md](eval/CONTEXT.md) for isolation rules, cached replay, and dataset split details.
@@ -377,9 +409,16 @@ Trace: rag-query
 │   └── top_score: 0.94
 │
 └── Generation: llm-generation (latency: 1240ms)
-    ├── model: llama-3.3-70b-versatile
+    ├── model: openai/gpt-oss-120b
     ├── chunks_in_context: 6
     └── output: "According to the Q3 planning doc [1]..."
+
+└── Span: security-guard (when ENABLE_RAG_SECURITY=true)
+    ├── flags: ["l2_chunk_quarantined_injection"]
+    ├── prompt_guard_scores: [0.0004, 0.9983]
+    ├── quarantined_chunk_ids: [...]
+    ├── output_violations: []
+    └── security_latency_ms: 11
 ```
 
 Open your Langfuse dashboard to:
